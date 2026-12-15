@@ -1,0 +1,15 @@
+<Solution>
+  <Folder Name="/frontend/">
+    <Project Path="frontend/Panel.csproj" />
+  </Folder>
+  <Folder Name="/gateway/">
+    <Project Path="gateway/Gateway.csproj" />
+  </Folder>
+  <Folder Name="/services/" />
+  <Folder Name="/services/billing/">
+    <Project Path="services/billing/Billing.csproj" />
+  </Folder>
+  <Folder Name="/services/identity/">
+    <Project Path="services/identity/Identity.csproj" />
+  </Folder>
+</Solution>

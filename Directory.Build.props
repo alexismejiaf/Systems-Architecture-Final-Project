@@ -1,0 +1,19 @@
+<Project>
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="$(MSBuildThisFileDirectory)HttpSecurity.cs" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(MSBuildProjectName)' != 'Panel'">
+    <PackageReference Include="Microsoft.Bcl.Cryptography" Version="10.0.16" />
+    <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="10.0.16" />
+    <Compile Include="$(MSBuildThisFileDirectory)Jwt.cs" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(MSBuildProjectName)' == 'Identity' Or '$(MSBuildProjectName)' == 'Billing'">
+    <PackageReference Include="Npgsql" Version="10.0.4" />
+    <Compile Include="$(MSBuildThisFileDirectory)Database.cs" />
+  </ItemGroup>
+</Project>

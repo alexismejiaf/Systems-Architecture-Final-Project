@@ -1,0 +1,25 @@
+* { box-sizing:border-box }
+body { margin:0; background:#eff4f7; color:#162e42; font:16px/1.5 system-ui,sans-serif }
+main { max-width:980px; margin:auto; padding:0 5% 3rem }
+header { display:flex; align-items:center; justify-content:space-between; border-bottom:1px solid #b9cbd5; min-height:5rem }
+header strong { font-size:1.25rem }
+span,small,p { color:#486176 }
+h1,h2 { margin:0 0 1rem; line-height:1.2 }
+header+h1 { margin:2rem 0 .4rem }
+p { margin:0 0 1.5rem }
+.grid { display:grid; gap:1.25rem; grid-template-columns:repeat(auto-fit,minmax(min(100%,315px),1fr)) }
+form,section { background:white; padding:clamp(1rem,3vw,2rem); border:1px solid #d4e0e6; border-radius:12px }
+.login { max-width:420px; margin:10vh auto 0 }
+input,button { display:block; padding:.75rem; width:100%; border-radius:6px; font:inherit }
+input { margin:.3rem 0 1rem; border:1px solid #728797 }
+button { background:#075e61; color:white; border:0; cursor:pointer; font-weight:600 }
+button:hover { background:#093d46 }
+button:disabled { opacity:.6; cursor:wait }
+button+button { margin-top:.6rem }
+header button,.danger { color:#8f2632; background:#fff0ec }
+header button { width:auto }
+header button:hover,.danger:hover { background:#ffdfda }
+section { margin-top:1.2rem; border-left:5px solid #087963 }
+.error { color:#932223; border-left-color:currentColor }
+small { display:block; overflow-wrap:anywhere; margin-top:.5rem }
+pre { overflow:auto; max-height:24rem }

@@ -1,0 +1,13 @@
+.git
+.env*
+**/bin
+**/obj
+**/node_modules
+**/dist
+tests
+.DS_Store
+README.md
+db/
+opa/
+docker-compose*.yml
+init-env.sh

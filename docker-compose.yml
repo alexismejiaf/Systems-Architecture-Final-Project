@@ -1,0 +1,102 @@
+name: secunitec
+x-jwt: &jwt
+  JWT_ISSUER: ${JWT_ISSUER:?}
+  JWT_AUDIENCE: ${JWT_AUDIENCE:?}
+  JWT_SIGNING_KEY: ${JWT_SIGNING_KEY:?}
+x-app: &app
+  read_only: true
+  tmpfs: [/tmp]
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+services:
+  frontend:
+    <<: *app
+    build: {context: ., target: frontend}
+    environment:
+      GATEWAY_ORIGIN: http://localhost:${GATEWAY_PORT}
+    ports: ["127.0.0.1:${FRONTEND_PORT}:8080"]
+    networks: [edge_net]
+    depends_on: [api-gateway]
+  api-gateway:
+    <<: *app
+    build: {context: ., target: gateway}
+    environment:
+      <<: *jwt
+      PANEL_ORIGIN: http://localhost:${FRONTEND_PORT}
+      RATE_LIMIT_PERMIT_LIMIT: ${RATE_LIMIT_PERMIT_LIMIT}
+      RATE_LIMIT_WINDOW_SECONDS: ${RATE_LIMIT_WINDOW_SECONDS}
+    ports: ["127.0.0.1:${GATEWAY_PORT}:8080"]
+    networks: [edge_net, app_net]
+    depends_on: [identity-api, billing-api]
+  identity-api:
+    <<: *app
+    build: {context: ., target: identity}
+    environment:
+      <<: *jwt
+      JWT_EXPIRATION_MINUTES: ${JWT_EXPIRATION_MINUTES}
+      SQL_USER: identity_app
+      SQL_PASSWORD: ${IDENTITY_SQL_PASS:?}
+      TEST_PASS: ${TEST_PASS:?}
+      ADMIN_PASS: ${ADMIN_PASS:?}
+      CLIENTE_PASS: ${CLIENTE_PASS:?}
+      AUDITOR_PASS: ${AUDITOR_PASS:?}
+    networks: [app_net, data_net]
+    depends_on:
+      sql: {condition: service_healthy}
+  billing-api:
+    <<: *app
+    build: {context: ., target: billing}
+    environment:
+      <<: *jwt
+      SQL_USER: billing_app
+      SQL_PASSWORD: ${BILLING_SQL_PASS:?}
+      NOSQL_PASSWORD: ${NOSQL_PASSWORD:?}
+    networks: [app_net, data_net]
+    depends_on:
+      sql: {condition: service_healthy}
+      mongo: {condition: service_healthy}
+      opa: {condition: service_started}
+  opa:
+    <<: *app
+    image: openpolicyagent/opa:1.12.0-static
+    command: [run, --server, --addr=0.0.0.0:8181, --log-format=json, --authorization=basic, /policies/policy.rego, /policies/system.rego]
+    volumes: [./opa:/policies:ro]
+    networks: [app_net]
+  sql:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: billing
+      POSTGRES_PASSWORD: ${SQL_ROOT_PASS:?}
+      IDENTITY_SQL_PASS: ${IDENTITY_SQL_PASS:?}
+      BILLING_SQL_PASS: ${BILLING_SQL_PASS:?}
+    volumes:
+      - sql_data:/var/lib/postgresql/data
+      - ./db/init.sh:/docker-entrypoint-initdb.d/init.sh:ro
+    healthcheck:
+      test: [CMD, pg_isready, -h, 127.0.0.1, -U, postgres, -d, billing]
+      interval: 5s
+      timeout: 4s
+      retries: 15
+    networks: [data_net]
+  mongo:
+    image: mongo:8
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: root
+      MONGO_INITDB_ROOT_PASSWORD: ${MONGO_ROOT_PASS:?}
+      NOSQL_PASSWORD: ${NOSQL_PASSWORD:?}
+    volumes:
+      - mongo_data:/data/db
+      - ./db/init.js:/docker-entrypoint-initdb.d/init.js:ro
+    healthcheck:
+      test: [CMD, mongosh, --quiet, --eval, "db.adminCommand('ping').ok"]
+      interval: 5s
+      timeout: 4s
+      retries: 20
+    networks: [data_net]
+networks:
+  edge_net: {}
+  app_net: {internal: true}
+  data_net: {internal: true}
+volumes:
+  sql_data: {}
+  mongo_data: {}
