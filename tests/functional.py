@@ -1,5 +1,7 @@
 """Verificación local del contrato de facturación con la configuración inicial."""
+import base64
 import json
+import time
 from pathlib import Path
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
@@ -37,6 +39,11 @@ for role in ["admin", "auditor", "cliente", "facturador"]:
     key = "TEST_PASS" if role == "facturador" else role.upper() + "_PASS"
     login = {"username": role + "_demo", "password": env[key]}
     tokens[role] = check("POST", "/auth/login", 200, body=login)["access_token"]
+    payload = tokens[role].split(".")[1]
+    claims = json.loads(base64.urlsafe_b64decode(payload + "=="))
+    assert claims["sub"] == login["username"] and claims["role"] == role.capitalize()
+    assert claims["tenant_id"] == "HN-01" and claims["exp"] > time.time()
+    assert claims["iss"] == env["JWT_ISSUER"] and claims["aud"] == env["JWT_AUDIENCE"]
 
 invoices = "/api/facturas"
 tokens["invalid"] = tokens["cliente"] + "x"
@@ -45,8 +52,13 @@ check("GET", invoices + "/1", 401, "invalid")
 check("GET", invoices + "/1", 200, "cliente")
 check("GET", invoices + "/2", 403, "cliente")
 check("GET", invoices + "/1", 200, "auditor")
+check("GET", invoices + "/1", 200, "admin")
+for role in ["auditor", "cliente"]:
+    check("DELETE", invoices + "/1/anular", 403, role)
 check("DELETE", invoices + "/1/anular", 403, "facturador")
 body = {"rtn": "08010000000001", "monto_lps": 25000}
+admin_invoice = check("POST", invoices, 200, "admin", body)
+check("DELETE", invoices + "/" + str(admin_invoice["id"]) + "/anular", 200, "admin")
 for role in ["cliente", "auditor"]:
     check("POST", invoices, 403, role, body)
 check("POST", invoices, 400, "facturador", {**body, "owner_id": "cliente_demo"})
@@ -63,8 +75,9 @@ for amount, status in [(25000, 200), (25000.01, 403)]:
 for role in ["cliente", "facturador"]:
     check("GET", "/api/auditoria", 403, role)
 entries = check("GET", "/api/auditoria", 200, "auditor")
-assert any(e["opa_reason"] == "monto_supera_limite_facturador" for e in entries)
-assert any(e["factura_id"] == invoice["id"] and e["status_code"] == 200 for e in entries)
+assert any(e["factura_id"] == invoice["id"] and e["opa_decision"] == "DENY"
+           and e["opa_reason"] == "monto_supera_limite_facturador" for e in entries)
+assert any(e["factura_id"] == invoice["id"] and e["method"] == "POST" and e["status_code"] == 200 for e in entries)
 check("GET", "/api/auditoria", 200, "admin")
 
 # Verifica la cuota independiente de login sin depender del inicio de la ventana.
