@@ -1,5 +1,6 @@
 using MongoDB.Driver;
 using Npgsql;
+using System.Transactions;
 using System.Diagnostics;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -7,10 +8,6 @@ using static HttpSecurity;
 
 var builder = Create(args);
 builder.Protect();
-var app = builder.Build();
-app.Secure("secunitec-billing-api");
-app.UseAuthentication();
-app.UseAuthorization();
 await using var db = Database.Open();
 using var mongo = new MongoClient(new MongoClientSettings
 {
@@ -21,6 +18,15 @@ using var mongo = new MongoClient(new MongoClientSettings
 var events = mongo.GetDatabase("audit").GetCollection<Audit>("events");
 using var opa = new HttpClient { Timeout = TimeSpan.FromSeconds(2) };
 
+builder.Services.AddSingleton(db);
+builder.Services.AddSingleton(events);
+builder.Services.AddSingleton<AuditOutbox>();
+builder.Services.AddHostedService(sp => sp.GetRequiredService<AuditOutbox>());
+var app = builder.Build();
+app.Secure("secunitec-billing-api");
+app.UseAuthentication();
+app.UseAuthorization();
+var outbox = app.Services.GetRequiredService<AuditOutbox>();
 var api = app.MapGroup("/api").RequireAuthorization();
 api.MapPost("/facturas", async (Issue body, HttpContext ctx) =>
 {
@@ -55,16 +61,25 @@ api.MapGet("/auditoria", async (HttpContext ctx) =>
 api.AddEndpointFilter(async (context, next) =>
 {
     var ctx = context.HttpContext;
-    var result = await next(context);
-    var user = Actor(ctx);
-    var entry = new Audit(MongoDB.Bson.ObjectId.GenerateNewId().ToString(), DateTime.UtcNow,
-        Activity.Current!.TraceId.ToString(), user.tenant_id, user.sub, user.role, ctx.Request.Method,
-        ctx.Request.Path.Value!, (string?)ctx.Items["decision"] ?? "N/A", (string?)ctx.Items["reason"] ?? "N/A",
-        (result as IStatusCodeHttpResult)?.StatusCode ?? 200, (int?)ctx.Items["id"], (decimal?)ctx.Items["amount"]);
-    try { await events.InsertOneAsync(entry); }
-    catch (MongoException ex)
+    object? result;
+    Audit entry;
+    // Npgsql incorpora las operaciones SQL de la petición a la misma transacción.
+    using (var scope = new TransactionScope(TransactionScopeOption.Required,
+        new System.Transactions.TransactionOptions { IsolationLevel = IsolationLevel.ReadCommitted },
+        TransactionScopeAsyncFlowOption.Enabled))
     {
-        // SQL ya pudo confirmar la operación. Conservar el resultado y la traza para evitar reemisiones.
+        result = await next(context);
+        var user = Actor(ctx);
+        entry = new Audit(MongoDB.Bson.ObjectId.GenerateNewId().ToString(), DateTime.UtcNow,
+            Activity.Current!.TraceId.ToString(), user.tenant_id, user.sub, user.role, ctx.Request.Method,
+            ctx.Request.Path.Value!, (string?)ctx.Items["decision"] ?? "N/A", (string?)ctx.Items["reason"] ?? "N/A",
+            (result as IStatusCodeHttpResult)?.StatusCode ?? 200, (int?)ctx.Items["id"], (decimal?)ctx.Items["amount"]);
+        await outbox.Enqueue(entry);
+        scope.Complete();
+    }
+    try { await outbox.Deliver(entry); }
+    catch (Exception ex) when (ex is MongoException or TimeoutException or NpgsqlException)
+    {
         ctx.Items["error"] = ex.GetType().Name;
     }
     return result;

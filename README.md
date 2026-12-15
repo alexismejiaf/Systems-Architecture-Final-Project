@@ -26,7 +26,13 @@ docker compose up --build -d
 docker compose ps
 ```
 
-Espera a que los siete servicios estén activos y las dos bases de datos indiquen `healthy`.
+Espera a que los siete servicios indiquen `healthy`.
+
+**Solo si ya tenías datos de la versión inicial**, ejecuta una vez este comando con PostgreSQL activo para habilitar la cola de auditoría sin borrar facturas.
+
+```sh
+docker compose exec -T sql psql -U postgres -d billing -v ON_ERROR_STOP=1 < db/outbox.sql
+```
 
 ### 4. Entrar al panel
 

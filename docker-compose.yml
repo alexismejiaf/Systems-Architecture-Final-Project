@@ -4,6 +4,13 @@ x-jwt: &jwt
   JWT_AUDIENCE: ${JWT_AUDIENCE:?}
   JWT_SIGNING_KEY: ${JWT_SIGNING_KEY:?}
 x-app: &app
+  healthcheck:
+    test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8080"]
+    interval: 10s
+    start_interval: 1s
+    start_period: 15s
+    timeout: 3s
+    retries: 3
   read_only: true
   tmpfs: [/tmp]
   cap_drop: [ALL]
@@ -16,7 +23,8 @@ services:
       GATEWAY_ORIGIN: http://localhost:${GATEWAY_PORT}
     ports: ["127.0.0.1:${FRONTEND_PORT}:8080"]
     networks: [edge_net]
-    depends_on: [api-gateway]
+    depends_on:
+      api-gateway: {condition: service_healthy}
   api-gateway:
     <<: *app
     build: {context: ., target: gateway}
@@ -27,7 +35,9 @@ services:
       RATE_LIMIT_WINDOW_SECONDS: ${RATE_LIMIT_WINDOW_SECONDS}
     ports: ["127.0.0.1:${GATEWAY_PORT}:8080"]
     networks: [edge_net, app_net]
-    depends_on: [identity-api, billing-api]
+    depends_on:
+      identity-api: {condition: service_healthy}
+      billing-api: {condition: service_healthy}
   identity-api:
     <<: *app
     build: {context: ., target: identity}
@@ -55,11 +65,24 @@ services:
     depends_on:
       sql: {condition: service_healthy}
       mongo: {condition: service_healthy}
-      opa: {condition: service_started}
+      opa: {condition: service_healthy}
   opa:
     <<: *app
     image: openpolicyagent/opa:1.12.0-static
     command: [run, --server, --addr=0.0.0.0:8181, --log-format=json, --authorization=basic, /policies/policy.rego, /policies/system.rego]
+    healthcheck:
+      test:
+        - CMD
+        - /opa
+        - eval
+        - --fail
+        - >-
+          http.send({"method":"POST","url":"http://127.0.0.1:8181/v1/data/secunitec/authz","body":{"input":{}}}).body.result.allow == false
+      start_period: 10s
+      start_interval: 1s
+      interval: 15s
+      timeout: 4s
+      retries: 3
     volumes: [./opa:/policies:ro]
     networks: [app_net]
   sql:
@@ -72,6 +95,7 @@ services:
     volumes:
       - sql_data:/var/lib/postgresql/data
       - ./db/init.sh:/docker-entrypoint-initdb.d/init.sh:ro
+      - ./db/outbox.sql:/docker-entrypoint-initdb.d/outbox.sql:ro
     healthcheck:
       test: [CMD, pg_isready, -h, 127.0.0.1, -U, postgres, -d, billing]
       interval: 5s
