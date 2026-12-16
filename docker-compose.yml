@@ -94,8 +94,8 @@ services:
       BILLING_SQL_PASS: ${BILLING_SQL_PASS:?}
     volumes:
       - sql_data:/var/lib/postgresql/data
-      - ./db/init.sh:/docker-entrypoint-initdb.d/init.sh:ro
-      - ./db/outbox.sql:/docker-entrypoint-initdb.d/outbox.sql:ro
+      - ./db/init.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
+      - ./db/outbox.sql:/docker-entrypoint-initdb.d/02-outbox.sql:ro
     healthcheck:
       test: [CMD, pg_isready, -h, 127.0.0.1, -U, postgres, -d, billing]
       interval: 5s
