@@ -24,7 +24,7 @@ services:
     ports: ["127.0.0.1:${FRONTEND_PORT}:8080"]
     networks: [edge_net]
     depends_on:
-      api-gateway: {condition: service_healthy}
+      waf: {condition: service_healthy}
   api-gateway:
     <<: *app
     build: {context: ., target: gateway}
@@ -33,11 +33,36 @@ services:
       PANEL_ORIGIN: http://localhost:${FRONTEND_PORT}
       RATE_LIMIT_PERMIT_LIMIT: ${RATE_LIMIT_PERMIT_LIMIT}
       RATE_LIMIT_WINDOW_SECONDS: ${RATE_LIMIT_WINDOW_SECONDS}
-    ports: ["127.0.0.1:${GATEWAY_PORT}:8080"]
+    # Sin puerto publicado: las peticiones del host entran por el WAF.
     networks: [edge_net, app_net]
     depends_on:
       identity-api: {condition: service_healthy}
       billing-api: {condition: service_healthy}
+  waf:
+    image: owasp/modsecurity-crs:4.25.2-apache-lts
+    environment:
+      SERVER_NAME: localhost
+      PORT: "8080"
+      BACKEND: http://api-gateway:8080
+      MODSEC_RULE_ENGINE: ${WAF_RULE_ENGINE:-On}
+      MODSEC_AUDIT_ENGINE: RelevantOnly
+      MODSEC_AUDIT_LOG_FORMAT: JSON
+      MODSEC_AUDIT_LOG: /dev/stdout
+      MODSEC_AUDIT_LOG_TYPE: Serial
+      # Evita almacenar cuerpos/cabeceras completos (las coincidencias aún pueden contener datos).
+      MODSEC_AUDIT_LOG_PARTS: "AHZ"
+      BLOCKING_PARANOIA: "1"
+      DETECTION_PARANOIA: "1"
+      ANOMALY_INBOUND: "5"
+      ANOMALY_OUTBOUND: "4"
+      ALLOWED_METHODS: "GET HEAD POST DELETE OPTIONS"
+      SERVER_TOKENS: Prod
+      SERVER_SIGNATURE: "Off"
+      X_FRAME_OPTIONS: DENY
+    ports: ["127.0.0.1:${GATEWAY_PORT}:8080"]
+    networks: [edge_net]
+    depends_on:
+      api-gateway: {condition: service_healthy}
   identity-api:
     <<: *app
     build: {context: ., target: identity}
