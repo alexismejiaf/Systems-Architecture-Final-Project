@@ -112,3 +112,13 @@ bash .github/scripts/check-merge.sh origin/main HEAD
 ```
 
 Para impedir la fusión cuando falle la comprobación, configura `ci/merge-conflicts` como estado obligatorio en la regla de protección de `main` después de su primera ejecución.
+
+### Verificación local antes de subir cambios
+
+Desde la raíz del repositorio, ejecuta en Bash o Git Bash el siguiente comando al instalar o actualizar la verificación.
+
+```sh
+bash .github/scripts/install-pre-push.sh
+```
+
+El hook local comprueba cada rama que se envía a `origin` contra la última versión de `origin/main`. Cancela el push si detecta conflictos, marcadores nuevos o si no puede verificar la rama. Ignora etiquetas y eliminaciones. Funciona aunque cambies de rama porque guarda una copia del verificador en el directorio de Git. Respeta los hooks personalizados existentes.
