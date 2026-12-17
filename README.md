@@ -66,9 +66,15 @@ Si aparece **429**, espera 10 segundos. El WAF escucha en [localhost:8080](http:
 
 ### 6. Pruebas de carga y seguridad (JMeter y k6)
 
+<<<<<<< HEAD
 Ejecuta las pruebas **desde la raíz del repo**, con los ocho servicios en `healthy`. Corre una a la vez: el límite del gateway es por IP, así que k6, JMeter y las pruebas del WAF no deben coincidir. Espera 10 segundos entre una prueba y otra.
 
 Requisitos: [Apache JMeter](https://jmeter.apache.org/) 5.6 o superior y [Grafana k6](https://grafana.com/docs/k6/latest/set-up/install-k6/) en el `PATH`. Python 3 solo es necesario para el resumen opcional de JMeter; también es requisito para las pruebas automatizadas de la Fase 4.
+=======
+Ejecuta las pruebas **desde la raíz del repo**, con los siete servicios en `healthy`. Corre una a la vez: el límite del gateway es por IP, así que k6 y JMeter no deben coincidir. Espera 10 segundos entre una prueba y otra.
+
+Requisitos: [Apache JMeter](https://jmeter.apache.org/) 5.6 o superior y [Grafana k6](https://grafana.com/docs/k6/latest/set-up/install-k6/) en el `PATH`. Python 3 solo es necesario para el resumen opcional de JMeter.
+>>>>>>> origin/main
 
 **JMeter (flujo E2E con estado, 401/403 y consistencia SQL/NoSQL)**
 
