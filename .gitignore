@@ -4,6 +4,10 @@
 **/obj/
 node_modules/
 dist/
+
+# Resultados locales de Fase 4; no publicar registros con secretos.
+docs/fase4/evidencia/
+__pycache__/
 tests/jmeter/report_html
 tests/jmeter/results
 tests/k6/results

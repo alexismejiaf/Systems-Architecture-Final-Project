@@ -11,3 +11,5 @@ db/
 opa/
 docker-compose*.yml
 init-env.sh
+
+docs/
