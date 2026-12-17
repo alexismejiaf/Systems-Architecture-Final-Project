@@ -1,9 +1,10 @@
 {
   "private": true,
   "scripts": {
-    "build": "esbuild panel.jsx --bundle --minify --outfile=dist/panel.js"
+    "build": "esbuild panel.jsx node_modules/bootstrap/dist/css/bootstrap.css --bundle --minify --outdir=dist --entry-names=[name]"
   },
   "dependencies": {
+    "bootstrap": "5.3",
     "react": "^19.2.1",
     "react-dom": "^19.2.1"
   },
