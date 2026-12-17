@@ -97,3 +97,18 @@ docker compose down
 ```
 
 Para volver a iniciar, repite el paso 3.
+
+### Verificación de conflictos en las PR
+
+GitHub Actions comprueba cada PR hacia `main` al abrirla, reabrirla, editarla o actualizar sus commits. Cada push a `main` vuelve a comprobar las PR abiertas. También puedes ejecutar **Actions → Conflictos de merge → Run workflow** desde `main`.
+
+El estado `ci/merge-conflicts` falla si Git no puede fusionar las ramas o si el resultado introduce marcadores de conflicto. Abre los detalles del estado para ver los archivos afectados. La simulación no modifica las ramas ni ejecuta código de la PR.
+
+Para reproducir la comprobación desde la rama propuesta, usa Bash y Git 2.38 o superior.
+
+```sh
+git fetch origin main
+bash .github/scripts/check-merge.sh origin/main HEAD
+```
+
+Para impedir la fusión cuando falle la comprobación, configura `ci/merge-conflicts` como estado obligatorio en la regla de protección de `main` después de su primera ejecución.

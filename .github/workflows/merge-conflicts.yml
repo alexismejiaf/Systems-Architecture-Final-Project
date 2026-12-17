@@ -1,0 +1,92 @@
+name: Conflictos de merge
+
+on:
+  # pull_request no se ejecuta cuando la PR ya tiene conflictos.
+  pull_request_target:
+    branches: [main]
+    types: [opened, reopened, synchronize, edited]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  listar:
+    if: github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: read
+    outputs:
+      prs: ${{ steps.list.outputs.prs }}
+    steps:
+      - id: list
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        shell: bash
+        run: |
+          if [[ -n "$PR" ]]; then
+            echo "prs=[$PR]" >> "$GITHUB_OUTPUT"
+          else
+            prs=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls?state=open&base=main&per_page=100" --jq '.[].number' | jq -sc '.')
+            echo "prs=$prs" >> "$GITHUB_OUTPUT"
+          fi
+
+  verificar:
+    needs: listar
+    if: needs.listar.outputs.prs != '[]'
+    strategy:
+      fail-fast: false
+      matrix:
+        pr: ${{ fromJSON(needs.listar.outputs.prs) }}
+    name: "Verificar PR #${{ matrix.pr }}"
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    concurrency:
+      group: conflictos-main-${{ matrix.pr }}
+    permissions:
+      contents: read
+      statuses: write
+    env:
+      PR: ${{ matrix.pr }}
+    steps:
+      # Solo se ejecuta código de main. La PR se lee como objetos Git.
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: refs/heads/main
+          fetch-depth: 0
+      - name: Obtener la propuesta sin cambiar el directorio de trabajo
+        id: head
+        run: |
+          git fetch --no-tags origin "refs/pull/$PR/head"
+          echo "sha=$(git rev-parse FETCH_HEAD)" >> "$GITHUB_OUTPUT"
+      - name: Indicar verificación en progreso
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ steps.head.outputs.sha }}
+        run: |
+          gh api --silent "repos/$GITHUB_REPOSITORY/statuses/$SHA" \
+            -f context=ci/merge-conflicts -f state=pending \
+            -f description="Comprobando compatibilidad con main"
+      - name: Simular merge y buscar marcadores
+        id: check
+        env:
+          SHA: ${{ steps.head.outputs.sha }}
+        run: bash .github/scripts/check-merge.sh HEAD "$SHA"
+      - name: Actualizar estado del commit de la PR
+        if: always() && steps.head.outputs.sha != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ steps.head.outputs.sha }}
+          RESULT: ${{ steps.check.outcome }}
+        run: |
+          if [[ "$RESULT" == success ]]; then
+            message="Sin conflictos ni marcadores nuevos con main"
+          else
+            RESULT=failure
+            message="Revisar conflictos, marcadores o errores de la verificación"
+          fi
+          gh api --silent "repos/$GITHUB_REPOSITORY/statuses/$SHA" \
+            -f context=ci/merge-conflicts -f state="$RESULT" -f description="$message" \
+            -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
