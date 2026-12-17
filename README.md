@@ -53,7 +53,44 @@ Abre [localhost:3000](http://localhost:3000). Busca en `.env` la contraseña del
 
 Si aparece **429**, espera 10 segundos. El gateway escucha en [localhost:8080](http://localhost:8080).
 
-### 6. Apagar y conservar los datos
+### 6. Pruebas de carga y seguridad (JMeter y k6)
+
+Ejecuta las pruebas **desde la raíz del repo**, con los siete servicios en `healthy`. Corre una a la vez: el límite del gateway es por IP, así que k6 y JMeter no deben coincidir. Espera 10 segundos entre una prueba y otra.
+
+Requisitos: [Apache JMeter](https://jmeter.apache.org/) 5.6 o superior y [Grafana k6](https://grafana.com/docs/k6/latest/set-up/install-k6/) en el `PATH`. Python 3 solo es necesario para el resumen opcional de JMeter.
+
+**JMeter (flujo E2E con estado, 401/403 y consistencia SQL/NoSQL)**
+
+Elige una de las dos opciones. Las contraseñas se leen de `.env`; no hay que escribirlas.
+
+```sh
+sh tests/jmeter/run.sh                # con Python 3: dashboard + resumen_fase3.html
+sh tests/jmeter/run_sin_resumen.sh    # sin Python 3: solo el dashboard nativo
+```
+
+Dura unos 2 minutos. Abre `tests/jmeter/report_html/index.html`; con la primera opción también `tests/jmeter/report_html/resumen_fase3.html`. Los resultados crudos quedan en `tests/jmeter/results/results.jtl`. Cada corrida borra el reporte anterior.
+
+**k6 (spike y rate limiting sobre `/auth/login`)**
+
+```sh
+export TEST_PASS=$(grep '^TEST_PASS=' .env | cut -d= -f2-)
+k6 run tests/k6/stress_rate_limit.js
+```
+
+Dura unos 3 minutos y medio. Muestra una tabla por fase (línea base, spike y recuperación) y guarda el detalle en `tests/k6/results/k6_summary.json`. La carpeta `tests/k6/results/` viene en el repo; si no existe, créala con `mkdir -p tests/k6/results`. Si algún threshold falla, k6 termina con código 99. Repite el `export` si abres otra terminal.
+
+**Monitoreo de contenedores (Método USE)**
+
+Para capturar CPU y memoria de los contenedores mientras corre una prueba, antepón el script de captura:
+
+```sh
+sh tests/docker_stats.sh k6 -- k6 run tests/k6/stress_rate_limit.js
+sh tests/docker_stats.sh jmeter -- sh tests/jmeter/run.sh
+```
+
+Los CSV quedan en `docs/docker_stats/`.
+
+### 7. Apagar y conservar los datos
 
 ```sh
 docker compose down

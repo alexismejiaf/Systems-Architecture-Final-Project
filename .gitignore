@@ -4,3 +4,6 @@
 **/obj/
 node_modules/
 dist/
+tests/jmeter/report_html
+tests/jmeter/results
+tests/k6/results
