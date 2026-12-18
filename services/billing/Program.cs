@@ -1,6 +1,7 @@
 using MongoDB.Driver;
 using Npgsql;
 using System.Transactions;
+using System.Threading.Channels;
 using System.Diagnostics;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -52,11 +53,17 @@ api.MapPost("/facturas", async (Issue body, HttpContext ctx) =>
 api.MapGet("/facturas/{id:int:min(1)}", HandleInvoice);
 api.MapDelete("/facturas/{id:int:min(1)}/anular", HandleInvoice);
 const int pageSize = 10;
-api.MapGet("/facturas", async (HttpContext ctx, int page = 1) =>
+api.MapGet("/facturas", async (HttpContext ctx, int page = 1, bool live = false) =>
 {
     if (!await Authorized(ctx)) return Results.StatusCode(403);
     if (page < 1) return Results.BadRequest();
     var user = Actor(ctx);
+    if (live) return Live(ctx, true, () => InvoicePage(user, page));
+    return Results.Content(await InvoicePage(user, page), "application/json");
+});
+
+async Task<string> InvoicePage(User user, int page)
+{
     await using var cmd = db.CreateCommand("""
         WITH visible AS (
             SELECT id, rtn, owner_id, monto_lps, anulada, created_at
@@ -72,31 +79,77 @@ api.MapGet("/facturas", async (HttpContext ctx, int page = 1) =>
     cmd.Parameters.AddWithValue(user.sub);
     cmd.Parameters.AddWithValue(pageSize);
     cmd.Parameters.AddWithValue((page - 1L) * pageSize);
-    return Results.Content((string)(await cmd.ExecuteScalarAsync())!, "application/json");
-});
+    return (string)(await cmd.ExecuteScalarAsync())!;
+}
 
-api.MapGet("/auditoria", async (HttpContext ctx, int? page, string? filter, long? until) =>
+api.MapGet("/auditoria", async (HttpContext ctx, int? page, string? filter, long? until, bool live = false) =>
 {
     if (!await Authorized(ctx)) return Results.StatusCode(403);
     var tenant = Actor(ctx).tenant_id;
-    var query = Builders<Audit>.Filter.Eq(e => e.tenant_id, tenant);
     if (page is null)
-        return Results.Ok(await events.Find(query).SortByDescending(e => e.timestamp).Limit(100).ToListAsync());
+        return Results.Ok(await events.Find(e => e.tenant_id == tenant).SortByDescending(e => e.timestamp).Limit(100).ToListAsync());
 
     if (page < 1 || page - 1 > int.MaxValue / pageSize || filter is not (null or "all" or "errors" or "denied"))
         return Results.BadRequest();
-    // Mantener el corte al paginar, ya que cada consulta genera otro evento.
     var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-    var cutoff = until ?? now;
-    if (cutoff < 0 || cutoff > now) return Results.BadRequest();
-    query &= Builders<Audit>.Filter.Lt(e => e.timestamp, DateTimeOffset.FromUnixTimeMilliseconds(cutoff).UtcDateTime);
+    if (until < 0 || until > now) return Results.BadRequest();
+    if (live) return Live(ctx, false, async () => JsonSerializer.Serialize(
+        await AuditPage(tenant, page.Value, filter, null), JsonSerializerOptions.Web));
+    return Results.Ok(await AuditPage(tenant, page.Value, filter, until ?? now));
+});
+
+async Task<object> AuditPage(string tenant, int page, string? filter, long? cutoff)
+{
+    var query = Builders<Audit>.Filter.Eq(e => e.tenant_id, tenant);
+    if (cutoff.HasValue)
+        query &= Builders<Audit>.Filter.Lt(e => e.timestamp, DateTimeOffset.FromUnixTimeMilliseconds(cutoff.Value).UtcDateTime);
     if (filter == "errors") query &= Builders<Audit>.Filter.Gte(e => e.status_code, 400);
     if (filter == "denied") query &= Builders<Audit>.Filter.Eq(e => e.opa_decision, "DENY");
     var total = await events.CountDocumentsAsync(query);
     var items = await events.Find(query).SortByDescending(e => e.timestamp).ThenByDescending(e => e.Id)
-        .Skip((page.Value - 1) * pageSize).Limit(pageSize).ToListAsync();
-    return Results.Ok(new { total, items, until = cutoff });
-});
+        .Skip((page - 1) * pageSize).Limit(pageSize).ToListAsync();
+    return new { total, items, until = cutoff };
+}
+
+IResult Live(HttpContext ctx, bool invoices, Func<Task<string>> snapshot)
+{
+    var user = Actor(ctx);
+    var expires = DateTimeOffset.FromUnixTimeSeconds(long.Parse(ctx.User.FindFirst("exp")!.Value));
+    return Results.Stream(async stream =>
+    {
+        // Una señal pendiente basta para leer el estado más reciente durante una ráfaga.
+        var changes = Channel.CreateBounded<bool>(1);
+        void Notify(Audit entry)
+        {
+            if (entry.tenant_id != user.tenant_id) return;
+            if (invoices && (entry.status_code != 200 || entry.method == "GET")) return;
+            changes.Writer.TryWrite(true);
+        }
+
+        outbox.Delivered += Notify;
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(ctx.RequestAborted);
+        stop.CancelAfter(TimeSpan.FromMilliseconds(Math.Max(0, (expires - DateTimeOffset.UtcNow).TotalMilliseconds)));
+        try
+        {
+            while (!stop.IsCancellationRequested)
+            {
+                if (!await Authorized(ctx)) break;
+                var json = await snapshot();
+                if (stop.IsCancellationRequested) break;
+                await stream.WriteAsync(System.Text.Encoding.UTF8.GetBytes(json + "\n"), stop.Token);
+                await stream.FlushAsync(stop.Token);
+                using var idle = CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
+                idle.CancelAfter(TimeSpan.FromSeconds(25));
+                try { await changes.Reader.ReadAsync(idle.Token); }
+                catch (OperationCanceledException) when (!stop.IsCancellationRequested) { continue; }
+                await Task.Delay(250, stop.Token);
+                changes.Reader.TryRead(out _);
+            }
+        }
+        catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
+        finally { outbox.Delivered -= Notify; }
+    }, "application/x-ndjson");
+}
 
 api.AddEndpointFilter(async (context, next) =>
 {

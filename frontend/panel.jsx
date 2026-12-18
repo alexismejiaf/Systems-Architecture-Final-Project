@@ -1,4 +1,4 @@
-import React, {useState} from "react";
+import React, {useEffect, useState} from "react";
 import {createRoot} from "react-dom/client";
 
 const messages = {
@@ -64,10 +64,10 @@ function InvoiceTable({invoice}) {
     <table aria-label="Factura">
       <thead><tr><th>Factura</th><th>Estado</th><th>Monto (L)</th><th>RTN</th><th>Propietario</th><th>Tenant</th></tr></thead>
       <tbody><tr>
-        <td>#{invoice.id}</td>
-        <td><span className={invoice.anulada ? "badge warning" : "badge success"}>{invoice.anulada ? "Anulada" : "Vigente"}</span></td>
-        <td>{invoice.monto_lps.toLocaleString("es-HN", {minimumFractionDigits:2, maximumFractionDigits:2})}</td>
-        <td>{invoice.rtn}</td><td>{invoice.owner_id}</td><td>{invoice.tenant_id}</td>
+        <td data-label="Factura"><span>#{invoice.id}</span></td>
+        <td data-label="Estado"><span><span className={invoice.anulada ? "badge warning" : "badge success"}>{invoice.anulada ? "Anulada" : "Vigente"}</span></span></td>
+        <td data-label="Monto (L)"><span>{invoice.monto_lps.toLocaleString("es-HN", {minimumFractionDigits:2, maximumFractionDigits:2})}</span></td>
+        <td data-label="RTN"><span>{invoice.rtn}</span></td><td data-label="Propietario"><span>{invoice.owner_id}</span></td><td data-label="Tenant"><span>{invoice.tenant_id}</span></td>
       </tr></tbody>
     </table>
   </div>;
@@ -79,7 +79,7 @@ function InvoiceList({rows, open, busy, personal}) {
     <table aria-label={personal ? "Mis facturas" : "Listado de facturas"}>
       <thead><tr><th>Factura</th><th>Fecha</th>{!personal && <th>Propietario</th>}<th>RTN</th><th>Estado</th><th className="text-end">Monto (L)</th></tr></thead>
       <tbody>{rows.map(row => <tr key={row.id}>
-        <td><button className="invoice-link" disabled={busy} aria-label={"Consultar factura " + row.id}
+        <td data-label="Factura"><button className="invoice-link" disabled={busy} aria-label={"Consultar factura " + row.id}
           onClick={()=>open(row.id)}>#{row.id}</button></td>
         <td data-label="Fecha">{new Date(row.created_at).toLocaleDateString("es-HN")}</td>
         {!personal && <td data-label="Propietario">{row.owner_id}</td>}
@@ -100,12 +100,12 @@ function AuditTable({rows}) {
           const time = new Date(event.timestamp).toISOString();
           const status = event.status_code;
           return <tr key={event.id}>
-            <td><time dateTime={time}>{time.slice(11,19)}<small>{time.slice(0,10)}</small></time></td>
-            <td><span className={status >= 500 ? "badge failure" : status >= 400 ? "badge warning" : "badge success"}>{status}</span></td>
-            <td><b>{event.method}</b> {event.endpoint}{event.method === "POST" && event.factura_id && <b> · #{event.factura_id}</b>}<small><code>{event.trace_id}</code></small></td>
-            <td>{event.user_sub}<small>{event.role}</small></td>
-            <td><b className={event.opa_decision === "DENY" ? "failure" : ""}>{event.opa_decision}</b>
-              <small>{event.opa_reason.replaceAll("_", " ")}</small></td>
+            <td data-label="Hora UTC"><span><time dateTime={time}>{time.slice(11,19)}<small>{time.slice(0,10)}</small></time></span></td>
+            <td data-label="HTTP"><span><span className={status >= 500 ? "badge failure" : status >= 400 ? "badge warning" : "badge success"}>{status}</span></span></td>
+            <td data-label="Solicitud y traza"><span><b>{event.method}</b> {event.endpoint}{event.method === "POST" && event.factura_id && <b> · #{event.factura_id}</b>}<small><code>{event.trace_id}</code></small></span></td>
+            <td data-label="Usuario y rol"><span>{event.user_sub}<small>{event.role}</small></span></td>
+            <td data-label="Política OPA"><span><b className={event.opa_decision === "DENY" ? "failure" : ""}>{event.opa_decision}</b>
+              <small>{event.opa_reason.replaceAll("_", " ")}</small></span></td>
           </tr>;
         })}</tbody>
       </table>
@@ -113,83 +113,115 @@ function AuditTable({rows}) {
   </>;
 }
 
+function useLivePage(gateway, token, path, onError) {
+  const [data, setData] = useState(null);
+  const [retrying, setRetrying] = useState(false);
+  useEffect(() => {
+    setData(null);
+    setRetrying(false);
+    if (!token || !path) return;
+    const controller = new AbortController();
+    const {signal} = controller;
+    let retry;
+    async function connect() {
+      try {
+        const response = await fetch(gateway + path + "&live=true", {
+          headers:{Authorization:"Bearer " + token}, signal
+        });
+        if (signal.aborted) return;
+        if (!response.ok) {
+          if (response.status === 401 || response.status === 403) {
+            setData(null);
+            onError(response.status);
+            return;
+          }
+          if (response.status === 429) onError(429);
+          throw new Error();
+        }
+        const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+        let pending = "";
+        while (!signal.aborted) {
+          const {value, done} = await reader.read();
+          if (done || signal.aborted) break;
+          const lines = (pending + value).split("\n");
+          pending = lines.pop();
+          for (const line of lines) {
+            if (line.trim()) setData(JSON.parse(line));
+          }
+          setRetrying(false);
+        }
+      } catch {
+        if (signal.aborted) return;
+      }
+      if (!signal.aborted) {
+        setRetrying(true);
+        retry = setTimeout(connect, 10000);
+      }
+    }
+    connect();
+    return () => { clearTimeout(retry); controller.abort(); };
+  }, [gateway, token, path]);
+  return {data, retrying};
+}
+
 function Panel({gateway}) {
   const [session, setSession] = useState(null);
   const [id, setId] = useState("1");
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState(null);
-
-  const [list, setList] = useState(null);
-  const [audit, setAudit] = useState(null);
+  const [page, setPage] = useState(1);
+  const [filter, setFilter] = useState(null);
   const personal = session?.role === "Cliente";
   const canIssue = ["Admin","Facturador"].includes(session?.role);
   const canAudit = ["Admin","Auditor"].includes(session?.role);
-  const current = audit || list;
+  const auditing = filter !== null;
+  const [auditPage, setAuditPage] = useState(1);
+  const invoices = useLivePage(gateway, session?.token, "/api/facturas?page=" + page, showError);
+  const history = useLivePage(gateway, session?.token, auditing ?
+    "/api/auditoria?page=" + auditPage + "&filter=" + filter : null, showError);
+  const list = invoices.data;
+  const current = auditing ? history.data : list;
+  const currentPage = auditing ? auditPage : page;
+  const changePage = auditing ? setAuditPage : setPage;
 
   function logout() {
     setSession(null);
-    setList(null);
-    setAudit(null);
+    setPage(1);
+    setFilter(null);
+    setAuditPage(1);
     setId("1");
     setResult(null);
   }
 
-  async function request(path, method = "GET", body, page = 1, filter = "all", until) {
+  function showError(status, trace) {
+    if (status === 401) logout();
+    setResult({status, trace, message:messages[status] || "No se pudo confirmar el resultado. Verifica la conexión."});
+  }
+
+  async function request(path, method = "GET", body) {
     setBusy(true);
-    let token = session?.token;
-    let completed = false;
-    async function fetchJson(url, verb = "GET", data) {
-      const headers = {};
-      if (token) headers.Authorization = "Bearer " + token;
-      if (data) headers["Content-Type"] = "application/json";
-      const response = await fetch(gateway + url, {method:verb, headers, body:JSON.stringify(data)});
-      const trace = response.headers.get("X-Trace-Id")?.split(",")[0];
-      if (!response.ok) throw {status:response.status, trace};
-      return {status:response.status, trace, data:await response.json()};
-    }
+    const headers = {};
+    if (session) headers.Authorization = "Bearer " + session.token;
+    if (body) headers["Content-Type"] = "application/json";
     try {
-      if (path === "/api/auditoria") {
-        const query = new URLSearchParams({page, filter});
-        if (until) query.set("until", until);
-        const response = await fetchJson(path + "?" + query);
-        setAudit({...response.data, page, filter});
-        setResult({status:response.status, trace:response.trace, message:"Auditoría actualizada"});
-        return;
+      const response = await fetch(gateway + path, {method, headers, body:JSON.stringify(body)});
+      const trace = response.headers.get("X-Trace-Id")?.split(",")[0];
+      if (!response.ok) return showError(response.status, trace);
+      const data = await response.json();
+      if (path === "/auth/login") {
+        setSession({name:body.username, role:data.role, token:data.access_token});
+        setResult(null);
+      } else {
+        setId(String(data.id));
+        if (method === "POST" && !auditing) setPage(1);
+        const message = method === "GET" ? "Factura #" + data.id : method === "POST" ? "Factura emitida" : "Factura anulada";
+        setResult({status:response.status, trace, data, message});
       }
-      if (method === "GET" && path !== "/api/facturas") {
-        const response = await fetchJson(path);
-        setId(String(response.data.id));
-        setResult({...response, message:"Factura #" + response.data.id});
-        return;
-      }
-      if (method !== "GET") {
-        const response = await fetchJson(path, method, body);
-        if (path === "/auth/login") {
-          token = response.data.access_token;
-          setSession({name:body.username, role:response.data.role, token});
-          setResult(null);
-        } else {
-          completed = true;
-          setId(String(response.data.id));
-          setResult({...response, message:method === "POST" ? "Factura emitida" : "Factura anulada"});
-        }
-      } else setResult(null);
-      setAudit(null);
-      const response = await fetchJson("/api/facturas?page=" + page);
-      setList({...response.data, page});
-    } catch ({status, trace}) {
-      if (status === 401) logout();
-      if (completed) setList(null);
-      const message = messages[status] || "No se pudo confirmar el resultado. Verifica la conexión.";
-      setResult({status, trace, message:completed ? "Operación completada. Actualiza el listado antes de continuar." : message});
+    } catch {
+      showError();
     } finally {
       setBusy(false);
     }
-  }
-
-  function changePage(page) {
-    if (audit) request("/api/auditoria","GET",null,page,audit.filter,audit.until);
-    else request("/api/facturas","GET",null,page);
   }
 
   return <>
@@ -217,8 +249,8 @@ function Panel({gateway}) {
         <div><dt>Anuladas</dt><dd>{list.total-list.active}</dd></div>
       </dl>}
       {canIssue &&
-      <div className="workspace row gy-4 mx-auto">
-        <div className="col-md-6"><form className="issue" onSubmit={e => {
+      <div className="workspace">
+        <div><form className="issue" onSubmit={e => {
           e.preventDefault();
           const {rtn, amount} = e.currentTarget.elements;
           request("/api/facturas", "POST", {rtn:rtn.value, monto_lps:Number(amount.value)});
@@ -228,7 +260,7 @@ function Panel({gateway}) {
           <label>Monto en lempiras<input className="form-control" name="amount" type="number" min="0.01" step="0.01" required/></label>
           <button className="btn btn-primary" disabled={busy}>Emitir factura</button>
         </form></div>
-        <div className="col-md-6"><form onSubmit={e => {
+        <div><form onSubmit={e => {
           e.preventDefault();
           if (e.nativeEvent.submitter?.value === "cancel") {
             if (confirm("¿Anular la factura " + id + "?")) request("/api/facturas/"+id+"/anular", "DELETE");
@@ -256,33 +288,35 @@ function Panel({gateway}) {
     </section>}
     {session && <section className="response" aria-busy={busy}>
       <div className="toolbar">
-        <h2>{audit ? "Eventos de auditoría" : personal ? "Historial de facturas" : "Listado de facturas"}</h2>
+        <h2>{auditing ? "Eventos de auditoría" : personal ? "Historial de facturas" : "Listado de facturas"}</h2>
         <div className="actions">
-          {canAudit && <button className="btn audit" disabled={busy} onClick={()=>request(audit ? "/api/facturas" : "/api/auditoria")}>
-            {audit ? "Volver a facturas" : "Ver auditoría"}
-          </button>}
-          <button className="btn btn-outline-primary" disabled={busy} onClick={()=>request(audit ? "/api/auditoria" : "/api/facturas","GET",null,1,audit?.filter)}>Actualizar</button>
+          <span className="sync">{invoices.retrying || history.retrying ? "Reconectando…" : current ? "En vivo" : "Conectando…"}</span>
+          {canAudit && <button className="btn audit" disabled={busy} onClick={()=>{
+            setFilter(auditing ? null : "all");
+            setAuditPage(1);
+            setResult(null);
+          }}>{auditing ? "Volver a facturas" : "Ver auditoría"}</button>}
         </div>
       </div>
-      {audit && <div className="toolbar">
-        <strong>{audit.total.toLocaleString("es-HN")} eventos</strong>
-        <select className="form-control w-auto" aria-label="Filtrar eventos" disabled={busy} value={audit.filter}
-          onChange={e=>request("/api/auditoria","GET",null,1,e.target.value,audit.until)}>
+      {auditing && <div className="toolbar">
+        <strong>{current && current.total.toLocaleString("es-HN") + " eventos"}</strong>
+        <select className="form-control w-auto" aria-label="Filtrar eventos" disabled={busy} value={filter}
+          onChange={e=>{setFilter(e.target.value); setAuditPage(1);}}>
           <option value="all">Todos los eventos</option>
           <option value="errors">HTTP 4xx y 5xx</option>
           <option value="denied">Denegados por OPA</option>
         </select>
       </div>}
-      {audit ? <AuditTable rows={audit.items}/> : list && <InvoiceList rows={list.items} busy={busy} personal={personal}
-        open={number=>request("/api/facturas/"+number)}/>}
+      {current && (auditing ? <AuditTable rows={current.items}/> : <InvoiceList rows={current.items} busy={busy} personal={personal}
+        open={number=>request("/api/facturas/"+number)}/>)}
       {current?.total > 10 && <nav className="toolbar" aria-label="Paginación">
-        <span aria-live="polite">Página {current.page} de {Math.ceil(current.total/10)}</span>
+        <span aria-live="polite">Página {currentPage} de {Math.ceil(current.total/10)}</span>
         <div className="actions">
-          <button className="btn audit" disabled={busy || current.page===1} onClick={()=>changePage(current.page-1)}>Anterior</button>
-          <button className="btn audit" disabled={busy || current.page*10>=current.total} onClick={()=>changePage(current.page+1)}>Siguiente</button>
+          <button className="btn audit" disabled={busy || currentPage===1} onClick={()=>changePage(currentPage-1)}>Anterior</button>
+          <button className="btn audit" disabled={busy || currentPage*10>=current.total} onClick={()=>changePage(currentPage+1)}>Siguiente</button>
         </div>
       </nav>}
-      {audit && <details><summary>Respuesta JSON de esta página</summary><pre tabIndex={0}>{JSON.stringify(audit.items,null,2)}</pre></details>}
+      {auditing && current && <details><summary>Respuesta JSON de esta página</summary><pre tabIndex={0}>{JSON.stringify(current.items,null,2)}</pre></details>}
     </section>}
   </>;
 }

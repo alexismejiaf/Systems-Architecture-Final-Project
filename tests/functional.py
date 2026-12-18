@@ -100,3 +100,23 @@ assert all(row["opa_decision"] == "DENY" for row in denied["items"])
 assert denied["total"] > 0
 check("GET", "/api/auditoria?page=1", 403, "cliente")
 check("GET", invoices + "?page=0", 400, "cliente")
+
+# Una lectura en vivo mantiene las restricciones del listado y recibe cambios de otra sesión.
+def live(path, role):
+    return urlopen(Request(base + path + "?page=1&live=true",
+                           headers={"Authorization": "Bearer " + tokens[role]}), timeout=8)
+
+
+with live(invoices, "cliente") as stream:
+    assert json.loads(stream.readline()) == mine
+check("GET", "/api/auditoria?page=1&live=true", 403, "cliente")
+with live(invoices, "admin") as stream, live("/api/auditoria", "auditor") as audit:
+    before = json.loads(stream.readline())
+    assert json.loads(audit.readline())["items"][0]["id"]
+    created = check("POST", invoices, 200, "facturador", body)
+    after = json.loads(stream.readline())
+    assert after["total"] == before["total"] + 1
+    assert after["items"][0]["id"] == created["id"]
+    assert any(e["factura_id"] == created["id"] for e in json.loads(audit.readline())["items"])
+    check("DELETE", invoices + "/" + str(created["id"]) + "/anular", 200, "admin")
+    assert json.loads(stream.readline())["items"][0]["anulada"]

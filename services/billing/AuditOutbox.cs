@@ -5,6 +5,8 @@ using System.Text.Json;
 sealed class AuditOutbox(NpgsqlDataSource db, IMongoCollection<Audit> events, ILogger<AuditOutbox> logger)
     : BackgroundService
 {
+    public event Action<Audit>? Delivered;
+
     public async Task Enqueue(Audit entry)
     {
         await using var cmd = db.CreateCommand("INSERT INTO audit_outbox(id,payload) VALUES ($1,$2::jsonb)");
@@ -20,6 +22,7 @@ sealed class AuditOutbox(NpgsqlDataSource db, IMongoCollection<Audit> events, IL
         {
             // MongoDB ya confirmó este identificador antes de una interrupción o un reintento concurrente.
         }
+        Delivered?.Invoke(entry);
         await using var cmd = db.CreateCommand("DELETE FROM audit_outbox WHERE id=$1");
         cmd.Parameters.AddWithValue(entry.Id);
         await cmd.ExecuteNonQueryAsync(cancellation);

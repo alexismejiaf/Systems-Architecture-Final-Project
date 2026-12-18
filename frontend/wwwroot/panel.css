@@ -50,7 +50,11 @@ aside svg { width:100%; max-width:280px }
 aside h2 { justify-content:center; margin-top:1rem; font-size:1.8rem }
 aside p { color:#eef2ff; margin:.6rem auto 0; max-width:28ch }
 .login form { padding:clamp(1.5rem,5vw,3.5rem) }
-.workspace.row { width:min(calc(90% + 1.5rem),984px) }
+.workspace { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,330px),1fr)); gap:1.5rem; margin-top:1.5rem }
+.workspace > div { min-width:0 }
+.workspace form:not(.issue) .btn-primary { margin-top:auto }
+.sync { align-self:center; font-size:.875rem; font-weight:600; color:var(--teal) }
+.sync::before { content:""; display:inline-block; width:.5rem; height:.5rem; background:currentColor; border-radius:50%; margin-right:.4rem }
 .workspace form {
   display:flex;
   flex-direction:column;
@@ -101,7 +105,7 @@ pre { overflow:auto; max-height:24rem; background:var(--ink); color:#b5f6e5; pad
   header .btn { font-size:.9rem; padding:.6rem }
 }
 
-.response { margin-top:1rem; background:white; color:var(--ink); border:0 }
+.response { margin-top:1.5rem; background:white; color:var(--ink); border:0 }
 .response h2 { font-size:1.15rem }
 .toolbar { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:.75rem; margin-bottom:1rem }
 select.form-control { appearance:auto; padding:.55rem; max-width:100% }
@@ -150,7 +154,7 @@ tbody tr:hover { background:#e8edff }
 }
 
 .totals { display:flex; margin-bottom:0; background:white; border-radius:16px; padding:1rem 0; font-variant-numeric:tabular-nums }
-.totals div { display:flex; flex-direction:column; justify-content:space-between; flex:1; padding:0 3% }
+.totals div { min-width:0; overflow-wrap:anywhere; display:flex; flex-direction:column; justify-content:space-between; flex:1; padding:0 3% }
 .totals div+div { border-left:1px solid #dde1f2 }
 .totals dt { color:var(--muted); font-size:.9rem; font-weight:600 }
 .totals dd { font-size:1.8rem; font-weight:750; margin:0 }
@@ -161,15 +165,21 @@ tbody tr:hover { background:#e8edff }
 .invoices { max-height:none }
 .invoices td { vertical-align:middle }
 summary { color:var(--accent); font-weight:600 }
-@media (max-width:767px) {
+@media (max-width:879px) {
   .totals dt { font-size:.78rem }
+  .workspace { gap:1rem; margin-top:1rem }
+  .response { margin-top:1rem; padding:1rem }
+  .workspace form { padding:1rem }
+  .workspace h2 { font-size:1.1rem }
+  .records tr+tr td:first-child { border-top:1px solid #d6dbef }
   .totals dd { font-size:1.4rem }
-  .invoices table { min-width:0 }
-  .invoices thead { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%) }
-  .invoices td { display:flex; justify-content:space-between; gap:.5rem; padding:.35rem .8rem }
-  .invoices td:first-child { padding-top:.9rem }
-  .invoices td:last-child { padding-bottom:.9rem }
-  .invoices td:before { content:attr(data-label); color:var(--muted) }
-  .invoices td:first-child:before { content:"Factura" }
+  .records table { min-width:0 }
+  .records thead { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%) }
+  .records td { display:grid; grid-template-columns:minmax(5rem,35%) minmax(0,1fr); text-align:right; justify-items:end; justify-content:space-between; gap:.5rem; padding:.35rem .8rem }
+  .records td:first-child { padding-top:.9rem }
+  .records td:last-child { padding-bottom:.9rem }
+  .records td:before { content:attr(data-label); color:var(--muted); justify-self:start; text-align:left }
+  .records td > span { max-width:100% }
+  .records td:first-child { white-space:normal }
   .actions .btn { font-size:.9rem }
 }
