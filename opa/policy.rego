@@ -57,3 +57,9 @@ can_cancel if {
     input.resource.monto_lps > 0
     input.resource.monto_lps <= 25000
 }
+
+allow if {
+    input.method == "GET"
+    input.path == ["api", "facturas"]
+    input.user.role in {"Admin", "Auditor", "Facturador", "Cliente"}
+}

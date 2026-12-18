@@ -86,3 +86,17 @@ for _ in range(7):
         break
 else:
     raise AssertionError("Se esperaba HTTP 429")
+
+# El listado usa la misma cuota que las operaciones anteriores.
+time.sleep(int(env["RATE_LIMIT_WINDOW_SECONDS"]) + 1)
+mine = check("GET", invoices + "?owner_id=admin_demo", 200, "cliente")
+assert mine["total"] == 1 and [row["id"] for row in mine["items"]] == [1]
+assert mine["items"][0]["owner_id"] == "cliente_demo"
+summary = check("GET", invoices, 200, "admin")
+assert summary["total"] >= 2 and len(summary["items"]) == min(10, summary["total"])
+assert 0 <= summary["active"] <= summary["total"]
+denied = check("GET", "/api/auditoria?page=1&filter=denied", 200, "auditor")
+assert all(row["opa_decision"] == "DENY" for row in denied["items"])
+assert denied["total"] > 0
+check("GET", "/api/auditoria?page=1", 403, "cliente")
+check("GET", invoices + "?page=0", 400, "cliente")

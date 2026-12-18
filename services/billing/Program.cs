@@ -51,11 +51,51 @@ api.MapPost("/facturas", async (Issue body, HttpContext ctx) =>
 
 api.MapGet("/facturas/{id:int:min(1)}", HandleInvoice);
 api.MapDelete("/facturas/{id:int:min(1)}/anular", HandleInvoice);
-api.MapGet("/auditoria", async (HttpContext ctx) =>
+const int pageSize = 10;
+api.MapGet("/facturas", async (HttpContext ctx, int page = 1) =>
+{
+    if (!await Authorized(ctx)) return Results.StatusCode(403);
+    if (page < 1) return Results.BadRequest();
+    var user = Actor(ctx);
+    await using var cmd = db.CreateCommand("""
+        WITH visible AS (
+            SELECT id, rtn, owner_id, monto_lps, anulada, created_at
+            FROM invoices WHERE tenant=$1 AND ($2 OR owner_id=$3)
+        )
+        SELECT json_build_object(
+            'total', count(*), 'active', count(*) FILTER (WHERE NOT anulada),
+            'items', ARRAY(SELECT v FROM visible v ORDER BY id DESC LIMIT $4 OFFSET $5)
+        ) FROM visible
+        """);
+    cmd.Parameters.AddWithValue(user.tenant_id);
+    cmd.Parameters.AddWithValue(user.role is "Admin" or "Auditor" or "Facturador");
+    cmd.Parameters.AddWithValue(user.sub);
+    cmd.Parameters.AddWithValue(pageSize);
+    cmd.Parameters.AddWithValue((page - 1L) * pageSize);
+    return Results.Content((string)(await cmd.ExecuteScalarAsync())!, "application/json");
+});
+
+api.MapGet("/auditoria", async (HttpContext ctx, int? page, string? filter, long? until) =>
 {
     if (!await Authorized(ctx)) return Results.StatusCode(403);
     var tenant = Actor(ctx).tenant_id;
-    return Results.Ok(await events.Find(e => e.tenant_id == tenant).SortByDescending(e => e.timestamp).Limit(100).ToListAsync());
+    var query = Builders<Audit>.Filter.Eq(e => e.tenant_id, tenant);
+    if (page is null)
+        return Results.Ok(await events.Find(query).SortByDescending(e => e.timestamp).Limit(100).ToListAsync());
+
+    if (page < 1 || page - 1 > int.MaxValue / pageSize || filter is not (null or "all" or "errors" or "denied"))
+        return Results.BadRequest();
+    // Mantener el corte al paginar, ya que cada consulta genera otro evento.
+    var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+    var cutoff = until ?? now;
+    if (cutoff < 0 || cutoff > now) return Results.BadRequest();
+    query &= Builders<Audit>.Filter.Lt(e => e.timestamp, DateTimeOffset.FromUnixTimeMilliseconds(cutoff).UtcDateTime);
+    if (filter == "errors") query &= Builders<Audit>.Filter.Gte(e => e.status_code, 400);
+    if (filter == "denied") query &= Builders<Audit>.Filter.Eq(e => e.opa_decision, "DENY");
+    var total = await events.CountDocumentsAsync(query);
+    var items = await events.Find(query).SortByDescending(e => e.timestamp).ThenByDescending(e => e.Id)
+        .Skip((page.Value - 1) * pageSize).Limit(pageSize).ToListAsync();
+    return Results.Ok(new { total, items, until = cutoff });
 });
 
 api.AddEndpointFilter(async (context, next) =>

@@ -148,3 +148,28 @@ tbody tr:hover { background:#e8edff }
 @media (prefers-reduced-motion:reduce) {
   .spinner-border { animation:none }
 }
+
+.totals { display:flex; margin-bottom:0; background:white; border-radius:16px; padding:1rem 0; font-variant-numeric:tabular-nums }
+.totals div { display:flex; flex-direction:column; justify-content:space-between; flex:1; padding:0 3% }
+.totals div+div { border-left:1px solid #dde1f2 }
+.totals dt { color:var(--muted); font-size:.9rem; font-weight:600 }
+.totals dd { font-size:1.8rem; font-weight:750; margin:0 }
+.totals div:nth-child(2) dd { color:var(--teal) }
+.actions { display:flex; flex-wrap:wrap; gap:.5rem }
+.actions .btn { margin:0; padding:.5rem .8rem }
+.invoice-link { border:none; background:none; color:var(--accent); text-decoration:underline; font-weight:700; padding:0 }
+.invoices { max-height:none }
+.invoices td { vertical-align:middle }
+summary { color:var(--accent); font-weight:600 }
+@media (max-width:767px) {
+  .totals dt { font-size:.78rem }
+  .totals dd { font-size:1.4rem }
+  .invoices table { min-width:0 }
+  .invoices thead { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%) }
+  .invoices td { display:flex; justify-content:space-between; gap:.5rem; padding:.35rem .8rem }
+  .invoices td:first-child { padding-top:.9rem }
+  .invoices td:last-child { padding-bottom:.9rem }
+  .invoices td:before { content:attr(data-label); color:var(--muted) }
+  .invoices td:first-child:before { content:"Factura" }
+  .actions .btn { font-size:.9rem }
+}

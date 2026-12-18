@@ -43,7 +43,7 @@ app.MapPost("/auth/login", async (Login login, HttpContext ctx) =>
         Expires = DateTime.UtcNow.AddMinutes(int.Parse(Env("JWT_EXPIRATION_MINUTES"))),
         SigningCredentials = new SigningCredentials(Jwt.Key, SecurityAlgorithms.HmacSha256)
     });
-    return Results.Ok(new { access_token = token, token_type = "Bearer" });
+    return Results.Ok(new { access_token = token, token_type = "Bearer", role = row.GetString(1) });
 });
 app.Run();
 
